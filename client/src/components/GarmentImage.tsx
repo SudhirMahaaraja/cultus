@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Shirt, Scissors, Footprints } from 'lucide-react';
 import { GarmentCategory } from '../types/clothing';
 
@@ -17,6 +17,10 @@ export default function GarmentImage({
   ...props
 }: GarmentImageProps) {
   const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [src]);
 
   const getCategoryIcon = () => {
     switch (category) {

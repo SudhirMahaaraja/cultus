@@ -5,6 +5,11 @@ import dotenv from 'dotenv';
 import multer from 'multer';
 import { supabase, GARMENTS_TABLE, BUCKET_NAME } from './config/supabase';
 import { openai } from './config/openai';
+import {
+  SIGNED_URL_TTL_SECONDS,
+  resolveGarmentMediaUrls,
+  resolveGarmentsMediaUrls,
+} from './utils/storageUrls';
 
 // Load environment variables
 dotenv.config();
@@ -113,23 +118,7 @@ app.get('/health', (_req: Request, res: Response) => {
   });
 });
 
-// Helper: resolve signed image URL for private Supabase bucket
-async function resolveGarmentImageUrl(item: any): Promise<string> {
-  if (item.image_url && item.image_url.startsWith('http') && !item.image_url.includes('/object/public/')) {
-    return item.image_url;
-  }
-  if (item.image_path) {
-    const { data: signedData, error } = await supabase.storage
-      .from(BUCKET_NAME)
-      .createSignedUrl(item.image_path, 60 * 60 * 24 * 7); // 7 days
-    if (!error && signedData?.signedUrl) {
-      return signedData.signedUrl;
-    }
-  }
-  return item.image_url || '';
-}
-
-// GET /api/garments - Fetch all garments with signed URLs
+// GET /api/garments - Fetch all garments with fresh signed URLs
 app.get('/api/garments', async (_req: Request, res: Response) => {
   try {
     const { data, error } = await supabase
@@ -142,15 +131,7 @@ app.get('/api/garments', async (_req: Request, res: Response) => {
       return res.status(500).json({ error: error.message });
     }
 
-    const garments = await Promise.all(
-      (data || []).map(async (item) => {
-        const resolvedUrl = await resolveGarmentImageUrl(item);
-        return {
-          ...item,
-          image_url: resolvedUrl,
-        };
-      })
-    );
+    const garments = await resolveGarmentsMediaUrls(data || [], supabase, BUCKET_NAME);
 
     return res.json({ garments });
   } catch (err: unknown) {
@@ -187,7 +168,7 @@ app.post('/api/garments/upload', upload.single('image'), async (req: Request, re
     // 2. Generate signed URL for immediate preview and client rendering
     const { data: signedData } = await supabase.storage
       .from(BUCKET_NAME)
-      .createSignedUrl(storagePath, 60 * 60 * 24 * 7);
+      .createSignedUrl(storagePath, SIGNED_URL_TTL_SECONDS);
 
     const imageUrl = signedData?.signedUrl || '';
 
@@ -331,9 +312,9 @@ app.patch('/api/garments/:id', async (req: Request, res: Response) => {
       return res.status(500).json({ error: error.message });
     }
 
-    const resolvedUrl = await resolveGarmentImageUrl(data);
+    const garment = await resolveGarmentMediaUrls(data, supabase, BUCKET_NAME);
 
-    return res.json({ garment: { ...data, image_url: resolvedUrl } });
+    return res.json({ garment });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Unknown server error';
     console.error('Unexpected error updating garment:', message);
